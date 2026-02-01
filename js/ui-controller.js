@@ -85,8 +85,20 @@ async function selectTeam(teamId) {
     document.getElementById('briefing-team-name').textContent = teamData.name;
     document.getElementById('briefing-situation').textContent = teamData.situation;
     document.getElementById('current-payroll').textContent = `$${teamData.currentPayroll}M`;
-    document.getElementById('salary-cap').textContent = `$${teamData.salaryCap}M`;
-    document.getElementById('cap-space').textContent = `$${teamData.capSpace}M`;
+
+    // Handle MLB no-cap display
+    if (teamData.hasNoCap) {
+        document.getElementById('salary-cap').textContent = 'No Cap';
+        document.getElementById('cap-space').textContent = `$${teamData.luxuryTax}M Luxury Tax`;
+        // Update label if possible
+        const capLabel = document.querySelector('[for="salary-cap"], .cap-label');
+        if (capLabel) capLabel.textContent = 'Salary Cap:';
+        const spaceLabel = document.querySelector('[for="cap-space"], .space-label');
+        if (spaceLabel) spaceLabel.textContent = 'Luxury Tax:';
+    } else {
+        document.getElementById('salary-cap').textContent = `$${teamData.salaryCap}M`;
+        document.getElementById('cap-space').textContent = `$${teamData.capSpace}M`;
+    }
     document.getElementById('challenge-text').textContent = teamData.challenge;
 
     // Populate key contracts
@@ -133,6 +145,13 @@ async function startGame() {
         strategyLegend.style.display = GameEngine.getState().gameMode === 'decisions' ? 'flex' : 'none';
     }
 
+    // Update slider max based on league type (MLB can go higher)
+    const slider = document.getElementById('payroll-slider');
+    if (slider) {
+        const maxPayroll = GameEngine.getMaxPayrollPercent();
+        slider.max = maxPayroll;
+    }
+
     // Reset to year 1
     goToYear(1);
 
@@ -173,6 +192,7 @@ function initPayrollChart() {
         ? GameEngine.getStrategyCurveColors()
         : Array(5).fill('#1a73e8');
 
+    // Build datasets based on league type
     const datasets = [
         {
             label: 'Your Curve',
@@ -200,9 +220,9 @@ function initPayrollChart() {
             pointBackgroundColor: '#cccccc'
         },
         {
-            label: 'Luxury Tax',
+            label: hasNoCap ? 'Luxury Tax Threshold' : 'Luxury Tax',
             data: Array(5).fill(luxuryTaxPct),
-            borderColor: 'rgba(220, 53, 69, 0.6)',
+            borderColor: hasNoCap ? 'rgba(255, 152, 0, 0.7)' : 'rgba(220, 53, 69, 0.6)',
             borderDash: [10, 5],
             borderWidth: 2,
             fill: false,
@@ -221,8 +241,26 @@ function initPayrollChart() {
         }
     ];
 
-    // Determine Y-axis max based on luxury tax
-    const yMax = Math.max(100, luxuryTaxPct + 10);
+    // Add salary cap line only for leagues with hard caps
+    if (!hasNoCap) {
+        datasets.push({
+            label: 'Salary Cap',
+            data: Array(5).fill(100),
+            borderColor: 'rgba(76, 175, 80, 0.5)',
+            borderDash: [8, 4],
+            borderWidth: 1.5,
+            fill: false,
+            pointRadius: 0,
+            pointHoverRadius: 0
+        });
+    }
+
+    // Determine Y-axis max based on luxury tax and whether it's a no-cap league
+    const hasNoCap = GameEngine.hasNoCap();
+    const maxPayrollPct = GameEngine.getMaxPayrollPercent();
+    const userMax = Math.max(...userCurve);
+    const idealMax = Math.max(...idealCurve);
+    const yMax = Math.max(110, luxuryTaxPct + 20, maxPayrollPct, userMax + 10, idealMax + 10);
 
     payrollChart = new Chart(ctx, {
         type: 'line',
@@ -239,7 +277,7 @@ function initPayrollChart() {
                     max: yMax,
                     title: {
                         display: true,
-                        text: 'Payroll (% of Cap)'
+                        text: hasNoCap ? 'Payroll (% of Luxury Tax)' : 'Payroll (% of Cap)'
                     },
                     grid: {
                         color: function(context) {
@@ -421,7 +459,7 @@ function renderDecisionCards(year) {
             <div class="decision-impact">
                 <div class="payroll-impact">
                     <span class="impact-label">Payroll:</span>
-                    <span class="impact-value">${decision.payrollPercentage}% of cap</span>
+                    <span class="impact-value">${decision.payrollPercentage}% ${GameEngine.hasNoCap() ? 'of luxury tax' : 'of cap'}</span>
                 </div>
                 ${decision.flags.unlock.length > 0 ? `
                     <div class="flag-impact">
@@ -578,10 +616,17 @@ function displayPayrollCurveInfo() {
     html += '</div>';
 
     // Chart legend for threshold lines
+    const hasNoCap = GameEngine.hasNoCap();
     html += '<div class="chart-threshold-legend">';
-    html += '<span class="threshold-item"><span class="threshold-line luxury-line"></span> Luxury Tax</span>';
-    html += '<span class="threshold-item"><span class="threshold-line floor-line"></span> Payroll Floor</span>';
-    html += '<span class="threshold-item"><span class="threshold-line cap-line"></span> Salary Cap (100%)</span>';
+    if (hasNoCap) {
+        html += '<span class="threshold-item"><span class="threshold-line luxury-line" style="background: rgba(255, 152, 0, 0.7);"></span> Luxury Tax Threshold</span>';
+        html += '<span class="threshold-item"><span class="threshold-line floor-line"></span> Payroll Floor</span>';
+        html += '<span class="threshold-info">MLB has no salary cap - spend as much as you want!</span>';
+    } else {
+        html += '<span class="threshold-item"><span class="threshold-line luxury-line"></span> Luxury Tax</span>';
+        html += '<span class="threshold-item"><span class="threshold-line floor-line"></span> Payroll Floor</span>';
+        html += '<span class="threshold-item"><span class="threshold-line cap-line"></span> Salary Cap (100%)</span>';
+    }
     html += '</div>';
 
     infoPanel.innerHTML = html;
@@ -638,8 +683,11 @@ function showDecisionFeedback(decision, year) {
  */
 function updatePayrollDisplay(percent) {
     const millions = GameEngine.percentToMillions(percent);
+    const hasNoCap = GameEngine.hasNoCap();
     document.getElementById('payroll-amount').textContent = GameEngine.formatMoney(millions);
-    document.getElementById('payroll-percent').textContent = `(${percent}% of cap)`;
+    document.getElementById('payroll-percent').textContent = hasNoCap
+        ? `(${percent}% of luxury tax)`
+        : `(${percent}% of cap)`;
 }
 
 /**
@@ -758,6 +806,9 @@ function initFinalChart(userCurve, idealCurve) {
         finalChart.destroy();
     }
 
+    const hasNoCap = GameEngine.hasNoCap();
+    const yMax = Math.max(110, Math.max(...userCurve) + 10, Math.max(...idealCurve) + 10);
+
     finalChart = new Chart(ctx, {
         type: 'line',
         data: {
@@ -793,10 +844,10 @@ function initFinalChart(userCurve, idealCurve) {
             scales: {
                 y: {
                     min: 0,
-                    max: 100,
+                    max: yMax,
                     title: {
                         display: true,
-                        text: 'Payroll (% of Cap)'
+                        text: hasNoCap ? 'Payroll (% of Luxury Tax)' : 'Payroll (% of Cap)'
                     }
                 }
             },

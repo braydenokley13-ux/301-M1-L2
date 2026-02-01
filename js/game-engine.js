@@ -362,12 +362,16 @@ const GameEngine = {
 
     /**
      * Calculate the League Health score based on curve shape
-     * For slider mode: compares to ideal curve
+     * Overhauled scoring system with league-aware logic
+     * For slider mode: compares to ideal curve with flexibility for over-cap spending
      * For decision mode: uses path-specific scoring
      */
     calculateHealthScore() {
         const userCurve = this.state.payrollDecisions;
         const idealCurve = this.state.currentTeam ? this.state.currentTeam.idealCurve : [60, 75, 100, 80, 60];
+        const team = this.state.currentTeam;
+        const league = team ? team.league : 'NBA';
+        const hasNoCap = team ? team.hasNoCap : false;
 
         let totalScore = 0;
 
@@ -376,43 +380,12 @@ const GameEngine = {
             const path = this.state.decisionEngine.determinePath();
             totalScore = this.scoreByPath(path, userCurve);
         } else {
-            // Traditional slider-based scoring
-            // Score each year based on closeness to ideal
-            for (let i = 0; i < 5; i++) {
-                const diff = Math.abs(userCurve[i] - idealCurve[i]);
-                // Max 20 points per year (100 total)
-                let yearScore;
-                if (diff <= 5) {
-                    yearScore = 20;
-                } else if (diff <= 10) {
-                    yearScore = 17;
-                } else if (diff <= 15) {
-                    yearScore = 14;
-                } else if (diff <= 20) {
-                    yearScore = 10;
-                } else if (diff <= 30) {
-                    yearScore = 6;
-                } else {
-                    yearScore = Math.max(0, 4 - Math.floor((diff - 30) / 10));
-                }
-                totalScore += yearScore;
-            }
-
-            // Bonus/Penalty for curve shape (not flat)
-            const curveVariance = this.calculateVariance(userCurve);
-
-            // Penalty for flatline spending
-            if (curveVariance < 50) {
-                totalScore = Math.max(0, totalScore - 15);
-            }
-
-            // Bonus for having a clear peak
-            const peakIndex = userCurve.indexOf(Math.max(...userCurve));
-            const idealPeakIndex = idealCurve.indexOf(Math.max(...idealCurve));
-            if (peakIndex === idealPeakIndex) {
-                totalScore += 5;
-            }
+            // Overhauled slider-based scoring
+            totalScore = this.calculateSliderScore(userCurve, idealCurve, league, hasNoCap);
         }
+
+        // Apply league-specific modifiers
+        totalScore = this.applyLeagueModifiers(totalScore, userCurve, league, hasNoCap);
 
         // Ensure score is in range
         this.state.healthScore = Math.min(100, Math.max(0, totalScore));
@@ -420,66 +393,263 @@ const GameEngine = {
     },
 
     /**
+     * Calculate score for slider mode with overhauled logic
+     * @param {Array} userCurve - User's payroll curve
+     * @param {Array} idealCurve - Ideal payroll curve
+     * @param {string} league - League name
+     * @param {boolean} hasNoCap - Whether league has no cap
+     * @returns {number} Base score
+     */
+    calculateSliderScore(userCurve, idealCurve, league, hasNoCap) {
+        let score = 0;
+
+        // 1. Curve Shape Matching (40 points max)
+        let shapeScore = 0;
+        for (let i = 0; i < 5; i++) {
+            const diff = Math.abs(userCurve[i] - idealCurve[i]);
+            if (diff <= 5) shapeScore += 8;
+            else if (diff <= 10) shapeScore += 7;
+            else if (diff <= 15) shapeScore += 5;
+            else if (diff <= 25) shapeScore += 3;
+            else if (diff <= 40) shapeScore += 1;
+        }
+        score += shapeScore;
+
+        // 2. Strategic Curve Analysis (25 points max)
+        const curveVariance = this.calculateVariance(userCurve);
+        const idealVariance = this.calculateVariance(idealCurve);
+
+        // Reward dynamic curves (not flat)
+        if (curveVariance >= 100) score += 10;
+        else if (curveVariance >= 50) score += 5;
+        else score -= 5; // Penalty for flat curves
+
+        // Peak alignment bonus
+        const userPeakIndex = userCurve.indexOf(Math.max(...userCurve));
+        const idealPeakIndex = idealCurve.indexOf(Math.max(...idealCurve));
+        if (userPeakIndex === idealPeakIndex) score += 8;
+        else if (Math.abs(userPeakIndex - idealPeakIndex) === 1) score += 4;
+
+        // Valley alignment (reset timing)
+        const userValleyIndex = userCurve.indexOf(Math.min(...userCurve));
+        const idealValleyIndex = idealCurve.indexOf(Math.min(...idealCurve));
+        if (userValleyIndex === idealValleyIndex) score += 7;
+        else if (Math.abs(userValleyIndex - idealValleyIndex) === 1) score += 3;
+
+        // 3. Spending Strategy (20 points max)
+        const userAvg = userCurve.reduce((a, b) => a + b, 0) / 5;
+        const idealAvg = idealCurve.reduce((a, b) => a + b, 0) / 5;
+        const avgDiff = Math.abs(userAvg - idealAvg);
+
+        if (avgDiff <= 5) score += 12;
+        else if (avgDiff <= 10) score += 9;
+        else if (avgDiff <= 15) score += 6;
+        else if (avgDiff <= 25) score += 3;
+
+        // Reward aggressive spending when ideal calls for it (for teams that should go big)
+        const idealMax = Math.max(...idealCurve);
+        const userMax = Math.max(...userCurve);
+        if (idealMax >= 100 && userMax >= 95) score += 8;
+        else if (idealMax >= 100 && userMax >= 85) score += 4;
+
+        // 4. Trend Analysis (15 points max)
+        const trend = this.analyzeCurveTrend(userCurve);
+        const idealTrend = this.analyzeCurveTrend(idealCurve);
+
+        if (trend.type === idealTrend.type) score += 10;
+        if (Math.abs(trend.change - idealTrend.change) < 15) score += 5;
+
+        return score;
+    },
+
+    /**
+     * Analyze curve trend
+     * @param {Array} curve - Payroll curve
+     * @returns {Object} Trend info
+     */
+    analyzeCurveTrend(curve) {
+        const firstHalf = (curve[0] + curve[1]) / 2;
+        const middle = curve[2];
+        const secondHalf = (curve[3] + curve[4]) / 2;
+
+        let type;
+        if (middle > firstHalf && middle > secondHalf) {
+            type = 'peak_middle'; // Build to peak then decline
+        } else if (firstHalf > secondHalf + 10) {
+            type = 'front_loaded'; // Win-now taper
+        } else if (secondHalf > firstHalf + 10) {
+            type = 'back_loaded'; // Rebuild ramp-up
+        } else {
+            type = 'steady';
+        }
+
+        return {
+            type,
+            change: Math.max(...curve) - Math.min(...curve),
+            peak: Math.max(...curve),
+            valley: Math.min(...curve)
+        };
+    },
+
+    /**
+     * Apply league-specific scoring modifiers
+     * @param {number} baseScore - Base score
+     * @param {Array} userCurve - User's payroll curve
+     * @param {string} league - League name
+     * @param {boolean} hasNoCap - Whether league has no cap
+     * @returns {number} Modified score
+     */
+    applyLeagueModifiers(baseScore, userCurve, league, hasNoCap) {
+        let score = baseScore;
+
+        if (hasNoCap || league === 'MLB') {
+            // MLB: No cap, encourage strategic luxury tax decisions
+            // Reward going over "100%" (luxury tax threshold) when it makes sense
+            const overTaxYears = userCurve.filter(p => p > 100).length;
+            const peakSpending = Math.max(...userCurve);
+
+            // Bonus for strategic over-tax spending (not penalized!)
+            if (overTaxYears > 0 && overTaxYears <= 3) {
+                score += overTaxYears * 3; // Reward focused championship pushes
+            }
+
+            // Reward going big during peak years
+            if (peakSpending >= 120) score += 5;
+            if (peakSpending >= 130) score += 3;
+
+            // Slight penalty only for ALWAYS being over tax (no reset)
+            if (overTaxYears === 5) score -= 8;
+        } else {
+            // NBA/NFL: Hard cap leagues
+            // Reward efficient spending within cap constraints
+            const overCapYears = userCurve.filter(p => p > 100).length;
+
+            // Allow going over luxury tax (up to 140%) but with awareness
+            if (overCapYears > 0 && overCapYears <= 2) {
+                // Strategic luxury tax usage is fine
+                score += 2;
+            } else if (overCapYears >= 4) {
+                // Constant luxury tax is unsustainable
+                score -= 5;
+            }
+
+            // Bonus for staying competitive (above floor)
+            const belowFloorYears = userCurve.filter(p => p < 50).length;
+            if (belowFloorYears === 0) score += 3;
+        }
+
+        return score;
+    },
+
+    /**
      * Calculate score based on strategic path
+     * Overhauled to support over-cap spending and nuanced scoring
      * @param {string} path - 'winNow', 'rebuild', or 'hybrid'
      * @param {Array} curve - Payroll curve
      * @returns {number} Score
      */
     scoreByPath(path, curve) {
         let score = 0;
+        const team = this.state.currentTeam;
+        const hasNoCap = team ? team.hasNoCap : false;
+        const league = team ? team.league : 'NBA';
+
+        // Adjust thresholds based on league
+        const aggressiveThreshold = hasNoCap ? 100 : 85;
+        const moderateThreshold = hasNoCap ? 85 : 75;
+        const conservativeThreshold = hasNoCap ? 70 : 65;
 
         if (path === 'winNow') {
-            // Win-Now: Spend 85%+ in years 1-3, taper in 4-5
+            // Win-Now: Aggressive early spending, strategic taper
             const early = curve.slice(0, 3);
             const late = curve.slice(3, 5);
 
+            // Early years - reward aggressive spending
             early.forEach(p => {
-                if (p >= 85) score += 15;
-                else if (p >= 80) score += 12;
-                else if (p >= 75) score += 8;
+                if (p >= aggressiveThreshold + 20) score += 18; // Going big in no-cap leagues
+                else if (p >= aggressiveThreshold) score += 15;
+                else if (p >= moderateThreshold) score += 10;
+                else if (p >= conservativeThreshold) score += 5;
             });
 
+            // Late years - reward smart tapering
             late.forEach(p => {
-                if (p <= 70) score += 10;
-                else if (p <= 75) score += 7;
-                else if (p <= 80) score += 4;
+                if (p <= conservativeThreshold) score += 12;
+                else if (p <= moderateThreshold) score += 8;
+                else if (p <= aggressiveThreshold) score += 4;
             });
 
-            // Diversity bonus
-            if (new Set(curve).size >= 4) score += 8;
+            // Curve shape bonuses
+            const peakYear = curve.indexOf(Math.max(...curve));
+            if (peakYear <= 2) score += 6; // Peak should be early
+
+            const decline = curve[0] - curve[4];
+            if (decline >= 20) score += 5; // Clear front-loaded pattern
+
+            // Diversity bonus (not just flat high spending)
+            if (new Set(curve).size >= 4) score += 6;
+
         } else if (path === 'rebuild') {
-            // Rebuild: Spend <65% in years 1-3, build in years 4-5
+            // Rebuild: Patient early, aggressive late
             const early = curve.slice(0, 3);
             const late = curve.slice(3, 5);
 
+            // Early years - reward patience
             early.forEach(p => {
-                if (p <= 65) score += 15;
-                else if (p <= 70) score += 12;
-                else if (p <= 75) score += 8;
+                if (p <= conservativeThreshold) score += 15;
+                else if (p <= moderateThreshold) score += 10;
+                else if (p <= aggressiveThreshold) score += 5;
             });
 
+            // Late years - reward building up
             late.forEach(p => {
-                if (p >= 80) score += 10;
-                else if (p >= 75) score += 7;
-                else if (p >= 70) score += 4;
+                if (p >= aggressiveThreshold + 20) score += 14; // Going big when ready
+                else if (p >= aggressiveThreshold) score += 12;
+                else if (p >= moderateThreshold) score += 8;
+                else if (p >= conservativeThreshold) score += 4;
             });
+
+            // Curve shape bonuses
+            const peakYear = curve.indexOf(Math.max(...curve));
+            if (peakYear >= 3) score += 6; // Peak should be late
+
+            const rise = curve[4] - curve[0];
+            if (rise >= 20) score += 5; // Clear back-loaded pattern
 
             // Diversity bonus
-            if (new Set(curve).size >= 4) score += 8;
+            if (new Set(curve).size >= 4) score += 6;
+
         } else {
-            // Hybrid: Steady 70-80% throughout, balanced
+            // Hybrid: Balanced, sustained competitiveness
+            const targetRange = hasNoCap ? [80, 100] : [70, 85];
             let steadyCount = 0;
+
             curve.forEach(p => {
-                if (p >= 70 && p <= 80) {
+                if (p >= targetRange[0] && p <= targetRange[1]) {
                     score += 15;
                     steadyCount++;
-                } else if (p >= 65 && p <= 85) {
+                } else if (p >= targetRange[0] - 10 && p <= targetRange[1] + 10) {
                     score += 10;
+                } else if (p >= targetRange[0] - 20 && p <= targetRange[1] + 20) {
+                    score += 5;
                 }
             });
 
-            // Bonus for consistency
-            if (steadyCount >= 3) score += 10;
+            // Consistency bonus
+            if (steadyCount >= 4) score += 12;
+            else if (steadyCount >= 3) score += 8;
+
+            // Low variance is good for hybrid
+            const variance = this.calculateVariance(curve);
+            if (variance < 100) score += 6;
+            if (variance < 50) score += 4;
+        }
+
+        // League-specific path bonuses
+        if (hasNoCap && path === 'winNow') {
+            // MLB win-now teams should go big
+            const peakSpending = Math.max(...curve);
+            if (peakSpending >= 130) score += 5;
         }
 
         return Math.min(100, Math.max(0, score));
@@ -668,17 +838,30 @@ const GameEngine = {
 
     /**
      * Convert payroll percentage to dollar amount
-     * @param {number} percent - Payroll percentage (0-100)
+     * Overhauled to handle no-cap leagues (MLB) and over-cap spending
+     * @param {number} percent - Payroll percentage (0-200 for no-cap leagues)
      * @returns {number} Dollar amount in millions
      */
     percentToMillions(percent) {
         if (!this.state.currentTeam) return 0;
-        const cap = this.state.currentTeam.salaryCap;
-        // Scale: 0% = 40% of cap, 100% = 140% of cap (for luxury tax teams)
-        const minPayroll = cap * 0.4;
-        const maxPayroll = cap * 1.4;
-        const range = maxPayroll - minPayroll;
-        return Math.round(minPayroll + (percent / 100) * range);
+        const team = this.state.currentTeam;
+
+        if (team.hasNoCap) {
+            // MLB: Use luxury tax as reference point (100% = luxury tax threshold)
+            const luxuryTax = team.luxuryTax;
+            // 0% = 40% of luxury tax, 100% = luxury tax, 150% = 150% of luxury tax
+            const minPayroll = luxuryTax * 0.4;
+            const range = luxuryTax * 1.2; // Allow up to 160% of luxury tax
+            return Math.round(minPayroll + (percent / 100) * range);
+        } else {
+            // NBA/NFL: Hard cap with luxury tax
+            const cap = team.salaryCap;
+            // 0% = 40% of cap, 100% = cap, 140% = luxury tax territory
+            const minPayroll = cap * 0.4;
+            const maxPayroll = cap * 1.6; // Allow spending up to 160% of cap
+            const range = maxPayroll - minPayroll;
+            return Math.round(minPayroll + (percent / 100) * range);
+        }
     },
 
     /**
@@ -776,21 +959,55 @@ const GameEngine = {
 
     /**
      * Get luxury tax threshold as percentage
-     * @returns {number} Luxury tax as % of cap
+     * @returns {number} Luxury tax as % of cap (100 for no-cap leagues)
      */
     getLuxuryTaxPercent() {
         if (!this.state.currentTeam) return 120;
-        const cap = this.state.currentTeam.salaryCap;
-        const tax = this.state.currentTeam.luxuryTax;
+        const team = this.state.currentTeam;
+
+        if (team.hasNoCap) {
+            // For MLB: luxury tax IS the reference point (100%)
+            return 100;
+        }
+
+        const cap = team.salaryCap;
+        const tax = team.luxuryTax;
         return Math.round((tax / cap) * 100);
     },
 
     /**
-     * Get minimum payroll threshold as percentage (typically ~90% of cap floor)
-     * @returns {number} Minimum payroll as % of cap
+     * Get minimum payroll threshold as percentage
+     * @returns {number} Minimum payroll as % of cap/reference
      */
     getMinPayrollPercent() {
-        return 40; // League minimum floor ~40% of cap
+        return 40; // League minimum floor ~40% of reference
+    },
+
+    /**
+     * Get maximum payroll percentage allowed
+     * @returns {number} Max payroll as % of cap/reference
+     */
+    getMaxPayrollPercent() {
+        if (!this.state.currentTeam) return 140;
+        return this.state.currentTeam.hasNoCap ? 160 : 140;
+    },
+
+    /**
+     * Check if team has no salary cap (like MLB)
+     * @returns {boolean} True if no cap
+     */
+    hasNoCap() {
+        return this.state.currentTeam ? this.state.currentTeam.hasNoCap : false;
+    },
+
+    /**
+     * Get the reference value for payroll (cap or luxury tax for no-cap leagues)
+     * @returns {number} Reference value in millions
+     */
+    getPayrollReference() {
+        if (!this.state.currentTeam) return 100;
+        const team = this.state.currentTeam;
+        return team.hasNoCap ? team.luxuryTax : team.salaryCap;
     },
 
     /**
@@ -845,6 +1062,7 @@ const GameEngine = {
     /**
      * Validate path coherence
      * Ensures the chosen path has appropriate decisions
+     * Overhauled to support over-cap spending and no-cap leagues
      * @returns {Object} Validation result with isCoherent flag and messages
      */
     validatePathCoherence() {
@@ -856,6 +1074,9 @@ const GameEngine = {
         const curveWithStrategy = this.getPayrollCurveWithStrategy();
         const messages = [];
         let isCoherent = true;
+        const hasNoCap = this.hasNoCap();
+        const maxPayroll = this.getMaxPayrollPercent();
+        const minPayroll = this.getMinPayrollPercent();
 
         // Count strategy types
         const strategyCounts = {
@@ -871,40 +1092,43 @@ const GameEngine = {
             }
         });
 
-        // Path-specific validation
+        // Path-specific validation (relaxed for no-cap leagues)
         if (path === 'winNow') {
-            // Win-Now should have 2+ SPEND_HEAVY in years 1-3
+            // Win-Now should have aggressive spending early
             const earlySpendHeavy = curveWithStrategy.slice(0, 3)
                 .filter(item => item.strategy === 'SPEND_HEAVY').length;
 
-            if (earlySpendHeavy < 2) {
+            if (earlySpendHeavy < 1) {
                 isCoherent = false;
-                messages.push('Win-Now path should have at least 2 SPEND_HEAVY decisions in Years 1-3');
+                messages.push('Win-Now path should have at least 1 SPEND_HEAVY decision in Years 1-3');
             }
         } else if (path === 'rebuild') {
-            // Rebuild should have 2+ REBUILD/MODERATE in years 1-3
+            // Rebuild should have patience early
             const earlyRebuild = curveWithStrategy.slice(0, 3)
                 .filter(item => item.strategy === 'REBUILD' || item.strategy === 'MODERATE').length;
 
-            if (earlyRebuild < 2) {
+            if (earlyRebuild < 1) {
                 isCoherent = false;
-                messages.push('Rebuild path should have at least 2 REBUILD/MODERATE decisions in Years 1-3');
-            }
-        } else if (path === 'hybrid') {
-            // Hybrid should have 3+ COMPETITIVE/MODERATE
-            if (strategyCounts.COMPETITIVE + strategyCounts.MODERATE < 3) {
-                isCoherent = false;
-                messages.push('Hybrid path should have at least 3 COMPETITIVE/MODERATE decisions');
+                messages.push('Rebuild path should have at least 1 REBUILD/MODERATE decision in Years 1-3');
             }
         }
+        // Hybrid is flexible - no strict requirements
 
-        // Check payroll stays within valid range (40-140%)
+        // Check payroll stays within valid range (more permissive now)
         curveWithStrategy.forEach(item => {
-            if (item.payroll < 40 || item.payroll > 140) {
-                isCoherent = false;
-                messages.push(`Year ${item.year}: Payroll ${item.payroll}% is outside valid range (40-140%)`);
+            if (item.payroll < minPayroll) {
+                messages.push(`Year ${item.year}: Payroll ${item.payroll}% is below minimum (${minPayroll}%)`);
+            }
+            if (item.payroll > maxPayroll) {
+                // Just a warning for over-max, not an error
+                messages.push(`Year ${item.year}: Payroll ${item.payroll}% is above typical maximum (${maxPayroll}%)`);
             }
         });
+
+        // Add league context
+        if (hasNoCap) {
+            messages.push('Note: This league has no salary cap. Spending is only limited by luxury tax consequences.');
+        }
 
         return { isCoherent, messages, strategyCounts };
     }

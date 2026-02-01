@@ -337,10 +337,11 @@
     "situation": "Competitive Window",
     "difficulty": "Hard",
     "currentPayroll": 305,
-    "salaryCap": 237,
+    "salaryCap": null,
     "luxuryTax": 237,
-    "capSpace": -68,
-    "challenge": "The Yankees are committed to winning now with a massive payroll. You're already over the luxury tax threshold. Navigate arbitration years and decide when to push for a championship vs. when to reset for the future.",
+    "capSpace": null,
+    "hasNoCap": true,
+    "challenge": "The Yankees are committed to winning now with a massive payroll. You're already over the luxury tax threshold. MLB has no salary cap - only a luxury tax. Navigate arbitration years and decide when to push for a championship vs. when to reset for the future.",
     "keyContracts": [
       { "player": "Aaron Judge", "salary": 40.0, "years": 7, "position": "RF" },
       { "player": "Gerrit Cole", "salary": 36.0, "years": 4, "position": "SP" },
@@ -348,8 +349,8 @@
       { "player": "Giancarlo Stanton", "salary": 32.0, "years": 3, "position": "DH" },
       { "player": "Jazz Chisholm Jr.", "salary": 9.5, "years": 2, "position": "3B" }
     ],
-    "idealCurve": [95, 100, 90, 75, 65],
-    "startingPayroll": 95,
+    "idealCurve": [120, 130, 115, 90, 75],
+    "startingPayroll": 120,
     "phaseHints": {
       "1": "You're already spending heavily. Maintain competitiveness.",
       "2": "This is your best chance with current core. Go all in!",
@@ -366,10 +367,11 @@
     "situation": "Emerging Contender",
     "difficulty": "Medium",
     "currentPayroll": 245,
-    "salaryCap": 237,
+    "salaryCap": null,
     "luxuryTax": 237,
-    "capSpace": -8,
-    "challenge": "Steve Cohen's deep pockets allow aggressive spending, but even the Mets need a strategy. You have emerging young pitching and key veterans. Time your investments to peak when your young arms mature.",
+    "capSpace": null,
+    "hasNoCap": true,
+    "challenge": "Steve Cohen's deep pockets allow aggressive spending. MLB has no salary cap - only a luxury tax. You have emerging young pitching and key veterans. Time your investments to peak when your young arms mature.",
     "keyContracts": [
       { "player": "Francisco Lindor", "salary": 34.1, "years": 8, "position": "SS" },
       { "player": "Brandon Nimmo", "salary": 23.5, "years": 5, "position": "CF" },
@@ -377,8 +379,8 @@
       { "player": "Kodai Senga", "salary": 15.0, "years": 3, "position": "SP" },
       { "player": "Edwin Diaz", "salary": 19.4, "years": 3, "position": "RP" }
     ],
-    "idealCurve": [70, 80, 95, 100, 80],
-    "startingPayroll": 75,
+    "idealCurve": [85, 100, 120, 130, 95],
+    "startingPayroll": 90,
     "phaseHints": {
       "1": "Build carefully. Invest in player development.",
       "2": "Add complementary pieces as young pitching develops.",
@@ -499,26 +501,26 @@
         {
           "id": "y3_peak_preparation",
           "title": "Peak Year Preparation",
-          "description": "Significant spending increase as young pitching matures",
+          "description": "Significant spending increase as young pitching matures - approach luxury tax",
           "strategy": {
             "tag": "SPEND_HEAVY",
-            "baseline": 92,
-            "flavor": "Peak window preparation spending"
+            "baseline": 110,
+            "flavor": "Peak window preparation - near luxury tax threshold"
           },
-          "payrollPercentage": 92,
+          "payrollPercentage": 110,
           "flags": { "unlock": ["peak_ready", "window_open"], "lock": ["rebuild_y3"] },
           "pathWeights": { "winNow": 20, "rebuild": -5, "hybrid": 18 }
         },
         {
           "id": "y3_aggressive_peak",
-          "title": "Go Aggressive Now",
-          "description": "Young arms are ready, maximize payroll for title push",
+          "title": "Go All-In (Blow Past Luxury Tax)",
+          "description": "Young arms are ready, maximize payroll for title push - MLB has no cap!",
           "strategy": {
             "tag": "SPEND_HEAVY",
-            "baseline": 100,
-            "flavor": "Maximum championship window spending"
+            "baseline": 125,
+            "flavor": "Maximum championship window spending - blow past luxury tax"
           },
-          "payrollPercentage": 100,
+          "payrollPercentage": 125,
           "flags": { "unlock": ["championship_window", "all_in"], "lock": ["flexibility_y4"] },
           "pathWeights": { "winNow": 28, "rebuild": -20, "hybrid": 5 }
         },
@@ -552,27 +554,27 @@
       "4": [
         {
           "id": "y4_maximize_window",
-          "title": "Maximize Championship Window",
-          "description": "All-in spending year for championship pursuit",
+          "title": "Maximize Championship Window (Over Luxury Tax)",
+          "description": "All-in spending year for championship - Steve Cohen's deep pockets!",
           "strategy": {
             "tag": "SPEND_HEAVY",
-            "baseline": 100,
-            "flavor": "All-in championship pursuit"
+            "baseline": 135,
+            "flavor": "Maximum spending - Cohen goes all in"
           },
-          "payrollPercentage": 100,
+          "payrollPercentage": 135,
           "flags": { "unlock": ["window_peak", "last_window"], "lock": ["flexibility_y5"] },
           "pathWeights": { "winNow": 30, "rebuild": -25, "hybrid": 0 }
         },
         {
           "id": "y4_sustain_peak",
           "title": "Sustain Peak Spending",
-          "description": "High payroll without maximum, keep flexibility",
+          "description": "High payroll, just above luxury tax threshold",
           "strategy": {
             "tag": "SPEND_HEAVY",
-            "baseline": 94,
-            "flavor": "Sustained championship-level spending"
+            "baseline": 115,
+            "flavor": "Sustained championship-level spending above luxury tax"
           },
-          "payrollPercentage": 94,
+          "payrollPercentage": 115,
           "flags": { "unlock": ["sustained_peak", "flexible_y5"], "lock": [] },
           "pathWeights": { "winNow": 20, "rebuild": -5, "hybrid": 18 }
         },
